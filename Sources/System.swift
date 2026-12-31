@@ -151,26 +151,61 @@ enum Music {
 
 private typealias FrameCallback = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, Int32, Double, Int32) -> Int32
 private var frameHandler: (([Contact]) -> Void)?   // main thread only
-private var seenContacts = Set<Int32>()            // trackpad thread only
+
+/// Lets a frame through only if it matters: a finger landed or left, or one is using an edge (then 60 times a second).
+private struct FrameGate {
+    var edgeInUse = false
+    var touching = 0, near = 0           // which fingers there were, as one number
+    var seen = Set<Int32>()
+    var lastPassed = 0.0
+}
+private var gate = FrameGate()            // only touched while holding gateLock
+private let gateLock = NSLock()
 
 private let onFrame: FrameCallback = { _, data, count, _, _ in
-    var contacts: [Contact] = []
-    if let data {
-        for i in 0..<Int(max(0, min(count, 16))) {
-            let p = data + i * 96                       // size of one finger record
-            let id = p.load(fromByteOffset: 16, as: Int32.self)
-            let state = p.load(fromByteOffset: 20, as: Int32.self)
-            let x = p.load(fromByteOffset: 32, as: Float.self), y = p.load(fromByteOffset: 36, as: Float.self)
-            guard (0...7).contains(state), x > -0.5, x < 1.5, y > -0.5, y < 1.5 else { continue }
-            // 3 = landing, 4 = down; 1, 2 = near the surface; 5, 6, 7 = leaving.
-            contacts.append(Contact(id: id, x: Double(x), y: Double(y), touching: state == 3 || state == 4,
-                                    alreadyDown: state == 4 && !seenContacts.contains(id)))
-        }
+    let n = data == nil ? 0 : Int(max(0, min(count, 16)))
+    func finger(_ i: Int) -> (id: Int32, state: Int32, x: Float, y: Float)? {
+        let p = data! + i * 96                          // size of one finger record
+        let state = p.load(fromByteOffset: 20, as: Int32.self)
+        let x = p.load(fromByteOffset: 32, as: Float.self), y = p.load(fromByteOffset: 36, as: Float.self)
+        guard (0...7).contains(state), x > -0.5, x < 1.5, y > -0.5, y < 1.5 else { return nil }
+        return (p.load(fromByteOffset: 16, as: Int32.self), state, x, y)
     }
-    let ids = Set(contacts.map { $0.id })
-    seenContacts = ids
-    DispatchQueue.main.async { frameHandler?(contacts) }
+    // 3 = landing, 4 = down; 1, 2 = near the surface; 5, 6, 7 = leaving.
+    var touching = 0, near = 0
+    for i in 0..<n {
+        guard let f = finger(i) else { continue }
+        let mark = (Int(f.id) &+ 1) &* 0x9E3779B97F4A7C1
+        near = near &+ mark
+        if f.state == 3 || f.state == 4 { touching = touching &+ mark }
+    }
+    let contacts: [Contact]? = gateLock.withLock {
+        let time = now()
+        let pass = touching != gate.touching || (gate.edgeInUse && time - gate.lastPassed >= 0.0155)
+        guard pass || near != gate.near else { return nil }
+        let list = (0..<n).compactMap(finger).map { f in
+            Contact(id: f.id, x: Double(f.x), y: Double(f.y), touching: f.state == 3 || f.state == 4,
+                    alreadyDown: f.state == 4 && !gate.seen.contains(f.id))
+        }
+        if near != gate.near { gate.seen = Set(list.map { $0.id }) }
+        gate.near = near; gate.touching = touching
+        if pass { gate.lastPassed = time }
+        return pass ? list : nil
+    }
+    if let contacts { DispatchQueue.main.async { frameHandler?(contacts) } }
     return 0
+}
+
+/// For --diagnose only: one made-up finger, sent down the same road as a real one. down false = lifted.
+func fakeFrame(x: Float, y: Float, down: Bool) {
+    let p = UnsafeMutableRawPointer.allocate(byteCount: 96, alignment: 16)
+    defer { p.deallocate() }
+    p.initializeMemory(as: UInt8.self, repeating: 0, count: 96)
+    p.storeBytes(of: 77, toByteOffset: 16, as: Int32.self)
+    p.storeBytes(of: 4, toByteOffset: 20, as: Int32.self)
+    p.storeBytes(of: x, toByteOffset: 32, as: Float.self)
+    p.storeBytes(of: y, toByteOffset: 36, as: Float.self)
+    _ = onFrame(nil, p, down ? 1 : 0, 0, 0)
 }
 
 final class Trackpad {
@@ -184,6 +219,9 @@ final class Trackpad {
     private var lists: [CFArray] = []      // kept, because freeing a device while it stops can crash
     private var device: Dev?
     private(set) var running = false
+
+    /// While a finger uses an edge, its moves are needed too.
+    func follow(_ on: Bool) { gateLock.withLock { gate.edgeInUse = on } }
 
     /// After sleep the old device can be stale.
     func forget() { stop(); device = nil }
@@ -199,6 +237,7 @@ final class Trackpad {
         if device == nil { device = find() }
         guard let device, let register, let startDevice, unregister != nil, stopDevice != nil else { return false }
         frameHandler = handler
+        gateLock.withLock { gate = FrameGate() }
         register(device, onFrame)
         running = startDevice(device, 0) == 0
         if !running { unregister?(device, onFrame); frameHandler = nil; self.device = nil }

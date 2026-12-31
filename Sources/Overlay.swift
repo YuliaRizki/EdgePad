@@ -59,8 +59,8 @@ final class PillView: NSView {
         guard let i = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(c) else { return }
         i.draw(in: NSRect(x: center.x - i.size.width / 2, y: center.y - i.size.height / 2, width: i.size.width, height: i.size.height))
     }
-    override func draw(_ dirtyRect: NSRect) {
-        let box = bounds.insetBy(dx: 18, dy: 18)
+    /// The dark shape with its soft light. The light is slow to draw, so it is drawn once per kind of screen and kept.
+    private static func shape(in box: NSRect) {
         let shape = NSBezierPath(roundedRect: box, xRadius: box.height / 2, yRadius: box.height / 2)
         NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
@@ -71,6 +71,26 @@ final class PillView: NSView {
         NSGraphicsContext.restoreGraphicsState()
         blue.withAlphaComponent(0.7).setStroke()
         shape.lineWidth = 1; shape.stroke()
+    }
+    private static var kept: [CGFloat: NSImage] = [:]
+    private static func background(scale: CGFloat) -> NSImage? {
+        if let i = kept[scale] { return i }
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = size
+        guard let g = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = g
+        shape(in: NSRect(origin: .zero, size: size).insetBy(dx: 18, dy: 18))
+        NSGraphicsContext.restoreGraphicsState()
+        let i = NSImage(size: size); i.addRepresentation(rep)
+        kept[scale] = i
+        return i
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let box = bounds.insetBy(dx: 18, dy: 18)
+        if let i = PillView.background(scale: window?.backingScaleFactor ?? 2) { i.draw(in: bounds) } else { PillView.shape(in: box) }
 
         let mid = box.midY
         switch content {
@@ -106,6 +126,7 @@ final class Overlay {
     let glowPanel: NSPanel, pillPanel: NSPanel
     let pill = PillView(frame: NSRect(origin: .zero, size: PillView.size))
     private var generation = 0
+    private var hideAt = 0.0, pillOn = false, glowOn = false
 
     init() {
         func panel() -> NSPanel {
@@ -130,21 +151,32 @@ final class Overlay {
     }
     /// Shows the pill (and the blue light, if asked) for a while. A newer call takes over.
     func show(_ content: PillContent, glow: Bool, seconds: Double) {
-        generation += 1
-        let g = generation, mouse = NSEvent.mouseLocation
+        hideAt = now() + seconds
+        if pillOn && !glowOn && !glow { pill.content = content; return }      // already there: only the text changes
+        let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
+        generation += 1
+        pillOn = true
+        let g = generation
         let f = screen.frame
         pillPanel.setFrame(NSRect(x: f.midX - PillView.size.width / 2, y: f.minY + 96, width: PillView.size.width, height: PillView.size.height), display: false)
         pill.content = content
         pillPanel.orderFrontRegardless()
         fade(pillPanel, to: 1, 0.15)
         if glow {
+            glowOn = true
             glowPanel.setFrame(f, display: false)
             glowPanel.orderFrontRegardless()
             fade(glowPanel, to: 1, 0.15)
-        } else if glowPanel.isVisible { away(glowPanel, g) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+        } else if glowOn { glowOn = false; away(glowPanel, g) }
+        wait(g)
+    }
+    /// Hides everything when the time is over. The time may have moved on in the meantime.
+    private func wait(_ g: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.02, hideAt - now())) { [weak self] in
             guard let self, self.generation == g else { return }
+            if now() < self.hideAt { self.wait(g); return }
+            self.pillOn = false; self.glowOn = false
             self.away(self.glowPanel, g); self.away(self.pillPanel, g)
         }
     }

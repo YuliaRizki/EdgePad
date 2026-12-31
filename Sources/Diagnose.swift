@@ -19,7 +19,39 @@ enum Diagnose {
             if plan.contains("nudge") { nudge(app, log) }
             if plan.contains("listen") { listen(log, later) }
             if plan.contains("freeze") { freeze(app, log) }
+            if plan.contains("speed") { speed(app, log, later) }
         }
+    }
+
+    /// Processor use while a made-up finger moves 120 times a second: in the middle, then along the volume edge.
+    private static func speed(_ app: App, _ log: @escaping (String) -> Void, _ later: @escaping (Double, @escaping () -> Void) -> Void) {
+        func cpu() -> Double {
+            var u = rusage(); getrusage(RUSAGE_SELF, &u)
+            return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
+        }
+        let old = app.volume.get(), queue = DispatchQueue(label: "local.kantor.edgepad.fake", qos: .userInteractive)
+        var timer: DispatchSourceTimer?
+        func part(_ name: String, x: Float?, at start: Double) {
+            var c0 = 0.0
+            later(start) {
+                c0 = cpu()
+                var i = 0
+                let t = DispatchSource.makeTimerSource(queue: queue)
+                t.schedule(deadline: .now(), repeating: 1.0 / 120)
+                t.setEventHandler { if let x { fakeFrame(x: x, y: 0.5 - 0.1 * (1 - cos(Float(i) / 40)), down: true) }; i += 1 }
+                t.resume(); timer = t
+            }
+            later(start + 3) {
+                log(String(format: "%@: %.1f%% of one core", name, (cpu() - c0) / 3 * 100))
+                timer?.cancel(); if let x { queue.async { fakeFrame(x: x, y: 0.5, down: false) } }
+            }
+        }
+        app.beginMode()
+        part("on, no finger", x: nil, at: 3)
+        part("finger in the middle", x: 0.5, at: 6.5)
+        part("sliding the volume edge", x: 0.97, at: 10)
+        later(13.5) { if let old { app.volume.set(old) }; log("volume back: \(app.volume.get() == old)"); app.endMode() }
+        later(16.5) { log("done"); NSApp.terminate(nil) }
     }
 
     /// Tiny change, then back to the exact old value.

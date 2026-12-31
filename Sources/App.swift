@@ -13,8 +13,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var session = EdgeSession()
     private let pollQueue = DispatchQueue(label: "local.kantor.edgepad.poll", qos: .utility)
     private var poll: DispatchSourceTimer?, modeTimer: Timer?
+    private var unmuted = false           // done once for each slide
     private var resume = false            // was on when the Mac went to sleep
-    private var level: (kind: SlideKind, value: Double)?
+    private var level: (kind: SlideKind, value: Double, shown: Double)?      // shown = last value given to the Mac
     private var signals: [DispatchSourceSignal] = []
     var log: ((String) -> Void)?          // used only by --diagnose
 
@@ -100,7 +101,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             let was = self.session.usingEdge
             self.session.tick(now())
-            if was && !self.session.usingEdge { self.pointer.release() }
+            if was && !self.session.usingEdge { self.pointer.release(); self.trackpad.follow(false) }
         }
         t.tolerance = 0.05
         RunLoop.main.add(t, forMode: .common)
@@ -129,8 +130,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard session.active else { return }
         let was = session.usingEdge
         let actions = session.frame(contacts, at: now())
+        if session.usingEdge != was { trackpad.follow(session.usingEdge) }
         if session.usingEdge {
-            if !was { level = nil; pointer.hold() } else { pointer.keep() }
+            if !was { level = nil; unmuted = false; pointer.hold() } else { pointer.keep() }
         } else if was { pointer.release() }
         for a in actions { perform(a) }
     }
@@ -145,18 +147,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                         : .message("sun.max.fill", "No brightness control here"))
                     return
                 }
-                level = (kind, v)
+                level = (kind, v, v)
             }
-            let old = level!.value
-            let value = newLevel(old, change: change, floor: kind == .volume ? 0 : 0.05)
+            let value = newLevel(level!.value, change: change, floor: kind == .volume ? 0 : 0.05)
             level!.value = value
-            if value != old {
+            // Half a percent is the smallest step worth sending.
+            if abs(value - level!.shown) >= 0.005 || (value != level!.shown && (value <= 0.05 || value == 1)) {
+                level!.shown = value
                 if kind == .volume {
-                    if change > 0 { volume.unmute() }
+                    if change > 0 && !unmuted { volume.unmute(); unmuted = true }
                     volume.set(value)
                 } else { brightness.set(value) }
             }
-            say(.level(kind, value))
+            say(.level(kind, (value * 100).rounded() / 100))
         case .song(let a):
             say(Music.send(a) ? .song(a) : .message("music.note", "Can't reach your music"))
         }
