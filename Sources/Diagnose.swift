@@ -19,7 +19,6 @@ enum Diagnose {
             if plan.contains("nudge") { nudge(app, log) }
             if plan.contains("listen") { listen(log, later) }
             if plan.contains("freeze") { freeze(app, log) }
-            if plan.contains("shot") { Screenshot.open { log("screenshot bar failed") } }
             if plan.contains("speed") { speed(app, log, later) }
         }
     }

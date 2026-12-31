@@ -60,7 +60,6 @@ enum SongAction { case previous, playPause, next }
 enum EdgeAction: Equatable {
     case slide(SlideKind, Double)   // change, as a part of the full range
     case song(SongAction)
-    case screenshot
 }
 
 /// Edge mode: who may use an edge and what each touch means. It stays on until it is switched off.
@@ -72,8 +71,6 @@ struct EdgeSession {
     var gain = 1.1             // full height of the trackpad = a bit more than the full range
     var tapTravel = 0.05
     var tapTime = 0.45
-    var swipeTravel = 0.3      // along the top, as a part of the width
-    var swipeTime = 1.5
     let aspect = 1.6           // the trackpad is wider than it is tall
 
     private(set) var active = false
@@ -85,8 +82,6 @@ struct EdgeSession {
         var id: Int32
         var startX, startY, startTime: Double
         var lastY: Double
-        var lastX: Double
-        var lowestY: Double
         var travel = 0.0
         var side: SlideKind?
         var top: Bool
@@ -142,7 +137,7 @@ struct EdgeSession {
         let side: SlideKind? = c.x >= 1 - sideWidth ? .volume : c.x <= sideWidth ? .brightness : nil
         let top = c.y >= 1 - topHeight
         guard side != nil || top else { return nil }
-        return Touch(id: c.id, startX: c.x, startY: c.y, startTime: t, lastY: c.y, lastX: c.x, lowestY: c.y, side: side, top: top)
+        return Touch(id: c.id, startX: c.x, startY: c.y, startTime: t, lastY: c.y, side: side, top: top)
     }
 
     private mutating func move(_ c: Contact, _ t: Double) -> [EdgeAction] {
@@ -150,7 +145,6 @@ struct EdgeSession {
         defer { touch = now }
         let dx = (c.x - now.startX) * aspect, dy = c.y - now.startY
         now.travel = max(now.travel, (dx * dx + dy * dy).squareRoot())
-        now.lastX = c.x; now.lowestY = min(now.lowestY, c.y)
         guard let side = now.side else { return [] }
         if !now.sliding {
             // In a corner the direction decides: along the side = slide.
@@ -169,9 +163,6 @@ struct EdgeSession {
         guard let old = touch else { return [] }
         touch = nil
         lastUse = t
-        // A slide along the top, either way, that stays near the top.
-        if old.top, !old.sliding, abs(old.lastX - old.startX) >= swipeTravel, old.lowestY >= 1 - topHeight - 0.08,
-           t - old.startTime <= swipeTime { return [.screenshot] }
         guard old.top, !old.sliding, old.travel <= tapTravel, t - old.startTime <= tapTime else { return [] }
         return [.song(old.startX < 1.0 / 3 ? .previous : old.startX > 2.0 / 3 ? .next : .playPause)]
     }

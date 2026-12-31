@@ -171,11 +171,6 @@ final class Overlay {
         } else if glowOn { glowOn = false; away(glowPanel, g) }
         wait(g)
     }
-    func hideNow() {
-        generation += 1
-        pillOn = false; glowOn = false
-        for p in [pillPanel, glowPanel] { p.alphaValue = 0; p.orderOut(nil) }
-    }
     /// Hides everything when the time is over. The time may have moved on in the meantime.
     private func wait(_ g: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0.02, hideAt - now())) { [weak self] in

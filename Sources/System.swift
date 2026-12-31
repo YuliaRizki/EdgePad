@@ -147,17 +147,6 @@ enum Music {
     }
 }
 
-// MARK: Screenshot. Opens the screenshot bar of macOS, so EdgePad itself never sees the screen and needs no permission.
-
-enum Screenshot {
-    static func open(_ failed: @escaping () -> Void) {
-        let app = URL(fileURLWithPath: "/System/Applications/Utilities/Screenshot.app")
-        NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
-            if error != nil { DispatchQueue.main.async(execute: failed) }
-        }
-    }
-}
-
 // MARK: Trackpad (private MultitouchSupport). Runs only while edge mode is on.
 
 private typealias FrameCallback = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, Int32, Double, Int32) -> Int32
