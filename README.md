@@ -9,6 +9,7 @@ Tap the Command key twice, quickly. The Caps Lock light and a blue light on the 
 - **Right edge** of the trackpad: slide up or down for volume
 - **Left edge**: slide up or down for brightness
 - **Top edge**: tap left for the previous song, middle for play/pause, right for the next song
+- **Slide along the top edge**, either way: open the macOS screenshot bar
 
 It stays on until you tap Command twice again. The lights then show for 2 seconds once more: the edges are off.
 The icon in the menu bar is bright while the edges are on. Its menu can switch them too, and has "Show me how", "Open at login" and Quit.

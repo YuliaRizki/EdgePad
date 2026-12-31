@@ -160,6 +160,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 } else { brightness.set(value) }
             }
             say(.level(kind, (value * 100).rounded() / 100))
+        case .screenshot:
+            overlay.hideNow()             // so the small message is not in the picture
+            Screenshot.open { [weak self] in self?.say(.message("camera.fill", "Can't open the screenshot bar")) }
         case .song(let a):
             say(Music.send(a) ? .song(a) : .message("music.note", "Can't reach your music"))
         }
@@ -254,7 +257,7 @@ final class HelpView: NSView {
             symbol(n, 15, NSPoint(x: x, y: pad.minY + 91))
             symbol("chevron.down", 12, NSPoint(x: x, y: pad.minY + 52))
         }
-        put("Top: tap", 13, .medium, .secondaryLabelColor, center: NSPoint(x: w, y: 284))
+        put("Top: tap for music, slide for a screenshot", 13, .medium, .secondaryLabelColor, center: NSPoint(x: w, y: 284))
         put("Left: slide for brightness", 13, .medium, .secondaryLabelColor, center: NSPoint(x: w, y: 230))
         put("Right: slide for volume", 13, .medium, .secondaryLabelColor, center: NSPoint(x: w, y: 206))
         put("It stays on until you tap Command twice again.", 13, .regular, .labelColor, center: NSPoint(x: w, y: 92))
